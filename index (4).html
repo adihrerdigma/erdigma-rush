@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Erdigma Answer Rush</title>
+<style>
+  body{margin:0;font-family:Arial,sans-serif;background:#14213d;color:#fff;text-align:center}
+  main{max-width:1000px;margin:auto;padding:20px}
+  input,select,button{font-size:18px;padding:12px;margin:6px;border-radius:8px;border:0;box-sizing:border-box}
+  input,select{width:90%;max-width:360px}
+  button{background:#fca311;color:#000;font-weight:bold;cursor:pointer}
+  button:disabled{opacity:.35}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .opt{padding:24px;border-radius:10px;font-size:24px;margin:0}
+  .A{background:#c1121f;color:#fff}.B{background:#1d4ed8;color:#fff}.C{background:#b45309;color:#fff}.D{background:#15803d;color:#fff}
+  .dim{opacity:.25}
+  .big{font-size:64px;font-weight:bold;margin:10px}
+  img{max-width:100%;max-height:35vh}
+  table{width:100%;border-collapse:collapse;font-size:20px}
+  td{padding:8px;border-bottom:1px solid #456;text-align:left}
+  .cols{display:flex;gap:24px;flex-wrap:wrap}.cols>div{flex:1;min-width:280px}
+  #out,#menu{position:fixed;top:8px;right:8px;font-size:14px;padding:8px 12px}
+  main{padding-top:56px}
+  .bubs{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:16px 0}
+  .bub{position:relative;width:84px;height:84px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:bold;overflow:hidden;background:#3a4f7a;flex:none}
+  .bub img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .me{font-size:22px;font-weight:bold}
+  .pp{width:92px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;line-height:1.15;text-align:center}
+  .pp span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+  .bub.big{width:120px;height:120px;font-size:34px}
+  .pick{display:block;width:90%;max-width:360px;margin:4px auto;text-align:left;background:#22345f;color:#fff}
+  .cols{align-items:flex-start}
+  .panel{background:linear-gradient(160deg,#1f1747,#0e0b24);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+  .panel h2{margin:0 0 14px;font-size:18px;letter-spacing:.06em;text-transform:uppercase;text-align:center}
+  .podium{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:10px;align-items:end;margin-bottom:12px}
+  .pod{position:relative;background:rgba(255,255,255,.06);border:1px solid #b9bfd9;border-radius:12px;padding:12px 8px;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+  .pod.p1{border-color:#f5c518;box-shadow:0 0 22px rgba(245,197,24,.3);padding:20px 8px;background:rgba(245,197,24,.08)}
+  .pod.p3{border-color:#e8894a}
+  .pn{font-weight:bold;font-size:16px;text-align:center;overflow-wrap:anywhere}
+  .ps{font-size:11px;opacity:.65;text-align:center}
+  .pv{font-size:30px;font-weight:bold}.p1 .pv{font-size:40px;color:#f5c518}
+  .rk{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;border-radius:6px;background:#6d3df0;font-size:13px;font-weight:bold;flex:none}
+  .rk.r1{background:#f5c518;color:#000}.rk.r2{background:#d8dcf0;color:#000}.rk.r3{background:#e8894a;color:#000}
+  .rw{position:relative;display:flex;align-items:center;gap:10px;margin:6px 0;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.05);overflow:hidden;text-align:left}
+  .rw>*{position:relative}
+  .bar{position:absolute!important;left:0;top:0;bottom:0;background:rgba(124,77,255,.35);transition:width .8s}
+  .rn{flex:1;font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rv{color:#f5c518;font-size:20px}
+  .bub.sm{width:56px;height:56px;font-size:18px}.bub.xs{width:30px;height:30px;font-size:11px}
+</style>
+</head>
+<body>
+<button id="out" hidden>Keluar</button>
+<button id="menu" hidden></button>
+<main id="app">Memuat...</main>
+<script>
+// Alamat web app Apps Script (ganti di sini bila deployment baru dibuat)
+const API = 'https://script.google.com/macros/s/AKfycbxBujcF1PBvm__n9AWdZqLgiw-AKinUeYjIhbAFJcxbkXUf1CrxSxOWThr-pDSFkGEy/exec';
+let PAGE = new URLSearchParams(location.search).get('page') === 'admin' ? 'admin' : 'player';
+const app = document.getElementById('app');
+let st = null, offset = 0, view = '', me = null, teams = [], pw = '', qs = [], url = '', count = 0;
+let answered = {}, boards = {}, finalBoard = null, loading = {};
+
+// Gagal jaringan / server sibuk diulang otomatis (maks. 3 kali); kesalahan aplikasi tidak diulang
+const run = async (fn, ...args) => {
+  for (let k = 0; ; k++) {
+    try {
+      const r = await fetch(API + '?fn=' + fn + '&args=' + encodeURIComponent(JSON.stringify(args)) + '&_=' + Date.now())
+        .then(res => res.json());
+      if (r.error) { const e = new Error(r.error); e.app = true; throw e; }
+      return r.data;
+    } catch (e) {
+      if (e.app || k >= 2) throw e;
+      await new Promise(ok => setTimeout(ok, 700 * (k + 1) + Math.random() * 600));
+    }
+  }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const $ = id => document.getElementById(id);
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem('rush')); } catch (e) { return null; } },
+  set(v) { try { localStorage.setItem('rush', JSON.stringify(v)); } catch (e) {} }
+};
+
+let roster = [], pick = null;
+
+// Bulatan foto; bila foto gagal dimuat, inisial nama yang terlihat
+function avatar(x, cls) {
+  const ini = esc(x.n.split(' ').slice(0, 2).map(w => w[0] || '').join('').toUpperCase());
+  const img = x.f ? '<img src="https://drive.google.com/thumbnail?id=' + esc(x.f) + '&sz=' + (cls === 'big' ? 'w200' : 'w100') +
+    '" alt="" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : '';
+  return '<div class="bub ' + (cls || '') + '" title="' + esc(x.n) + '">' + ini + img + '</div>';
+}
+
+function choose(r) {
+  pick = r;
+  $('nm').value = r.n;
+  $('res').innerHTML = '';
+  $('tm').hidden = !!r.t; // tim hanya ditanya bila belum terisi di sheet Peserta
+  $('go').disabled = false;
+}
+
+function regView() {
+  if (!show('reg', '<h1>Erdigma Answer Rush</h1><p>Ketik namamu, lalu pilih dari daftar</p>' +
+    '<input id="nm" placeholder="Cari namamu" autocomplete="off"><div id="res"></div><div id="who"></div>' +
+    '<select id="tm" hidden><option value="">Pilih tim</option>' + teams.map(t => '<option>' + esc(t) + '</option>').join('') +
+    '</select><br><button id="go" disabled>Masuk</button><p id="msg"></p>')) return;
+  pick = null;
+  $('nm').oninput = () => {
+    pick = null; $('go').disabled = true; $('tm').hidden = true; $('who').innerHTML = '';
+    const q = $('nm').value.trim().toLowerCase();
+    const hits = q.length < 2 ? [] : roster.filter(r => r.n.toLowerCase().includes(q)).slice(0, 8);
+    $('res').innerHTML = hits.map(r => '<button class="pick" data-i="' + roster.indexOf(r) + '">' + esc(r.n) + '</button>').join('');
+    $('res').querySelectorAll('.pick').forEach(b => b.onclick = () => choose(roster[b.dataset.i]));
+  };
+  $('go').onclick = () => {
+    $('go').disabled = true;
+    run('register', pick.n, $('tm').value, device())
+      .then(r => { me = r; store.set(r); view = ''; })
+      .catch(e => {
+        $('msg').textContent = e.message; $('go').disabled = false;
+        run('getRoster', device()).then(r => roster = r);
+      });
+  };
+}
+
+// Kode perangkat tetap di browser ini; menandai pemilik sebuah nama
+let memDevice = '';
+function device() {
+  try {
+    let d = localStorage.getItem('rushDevice');
+    if (!d) { d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); localStorage.setItem('rushDevice', d); }
+    return d;
+  } catch (e) {
+    return memDevice = memDevice || 'm' + Math.random().toString(36).slice(2, 12);
+  }
+}
+
+// Render hanya saat tampilan berubah, agar input tidak ter-reset
+function show(key, html) {
+  if (view === key) return false;
+  view = key; app.innerHTML = html; return true;
+}
+
+function setState(s, sentAt) {
+  if (st && st.gameId !== s.gameId) { answered = {}; boards = {}; finalBoard = null; loading = {}; view = ''; }
+  offset = s.now - (sentAt + Date.now()) / 2;
+  if (s.players === undefined && !s.startAt && st && st.gameId === s.gameId) s.players = st.players;
+  st = s;
+}
+
+function phase() {
+  if (!st.startAt) return { name: 'lobby' };
+  const t = Date.now() + offset - st.startAt, T = st.t;
+  if (t < 0) return { name: 'ready', left: Math.ceil(-t / 1000) };
+  const cycle = T.Q + T.WAIT + T.BOARD, i = Math.floor(t / cycle), r = t - i * cycle;
+  if (i >= st.total) return { name: 'end' };
+  if (r < T.Q) return { name: 'q', i: i, left: Math.ceil((T.Q - r) / 1000) };
+  if (r < T.Q + T.WAIT) return { name: 'wait', i: i, fetch: r >= T.Q + T.GRACE };
+  return { name: 'board', i: i };
+}
+
+/* ---------- PESERTA ---------- */
+function playerRender() {
+  if (!me || me.gameId !== st.gameId) {
+    regView();
+    return;
+  }
+  const p = phase(), head = '<p class="me">' + esc(me.name) + '</p>';
+  if (p.name === 'lobby') {
+    show('lobby', head + '<h2>Berhasil masuk. Tunggu admin memulai.</h2><h3 id="jml"></h3>');
+    $('jml').textContent = 'Peserta sudah masuk: ' + (st.count || 0);
+  }
+  else if (p.name === 'ready') { show('ready', head + '<h2>Siap-siap!</h2><div class="big" id="tmr"></div>'); $('tmr').textContent = p.left; }
+  else if (p.name === 'q') {
+    const i = p.i;
+    if (show('q' + i, head + '<h3>Soal ' + (i + 1) + '</h3><div class="big" id="tmr"></div><div class="grid">' +
+      [...'ABCD'].map(c => '<button class="opt ' + c + '" data-c="' + c + '">' + c + '</button>').join('') +
+      '</div><p id="msg"></p>')) {
+      app.querySelectorAll('.opt').forEach(b => b.onclick = () => answer(i, b.dataset.c));
+      if (answered[i]) lockButtons(answered[i]);
+    }
+    $('tmr').textContent = p.left;
+  } else if (p.name === 'end') show('end', head + '<h2>Game selesai. Lihat hasil di layar!</h2>');
+  else show('look' + p.i, head + '<h2>Waktu habis. Lihat layar!</h2><p>' + esc(answered[p.i] || 'Kamu tidak menjawab.') + '</p>');
+}
+
+function lockButtons(text) {
+  app.querySelectorAll('.opt').forEach(b => b.disabled = true);
+  $('msg').textContent = text;
+}
+
+function answer(i, choice) {
+  answered[i] = 'Mengirim jawaban ' + choice + '...';
+  lockButtons(answered[i]);
+  run('submitAnswer', me.id, i, choice).then(m => {
+    answered[i] = m;
+    if (view === 'q' + i) $('msg').textContent = m;
+    else if (view === 'look' + i) view = '';
+  }).catch(() => {
+    delete answered[i];
+    if (view === 'q' + i) view = '';
+  });
+}
+
+/* ---------- ADMIN ---------- */
+function adminLogin() {
+  show('login', '<h1>Admin</h1><input id="pw" type="password" placeholder="Password"><br><button id="go">Masuk</button><p id="msg"></p>');
+  $('go').onclick = () => {
+    const value = $('pw').value, sent = Date.now();
+    run('adminLoad', value).then(r => {
+      pw = value; qs = r.questions; url = location.origin + location.pathname; count = r.players;
+      setState(r.state, sent); view = '';
+    }).catch(e => $('msg').textContent = e.message);
+  };
+}
+
+function load(key, fn, args, done) {
+  if (loading[key]) return;
+  loading[key] = true;
+  run(fn, ...args).then(done).catch(() => setTimeout(() => delete loading[key], 1000));
+}
+
+// Papan peringkat: podium 3 teratas + daftar peringkat 4 dst. (garis latar = proporsi skor)
+function panel(title, list, fmt, photo) {
+  const max = Math.max(1, ...list.map(x => x.v));
+  const rk = i => '<span class="rk r' + (i + 1) + '">' + (i + 1) + '</span>';
+  const pod = [1, 0, 2].filter(i => list[i]).map(i => {
+    const x = list[i];
+    return '<div class="pod p' + (i + 1) + '">' + rk(i) + (photo ? avatar({ n: x.name, f: x.f }, 'sm') : '') +
+      '<div class="pn">' + esc(x.name) + '</div>' + (x.sub ? '<div class="ps">' + esc(x.sub) + '</div>' : '') +
+      '<div class="pv">' + fmt(x.v) + '</div></div>';
+  }).join('');
+  const rows = list.slice(3).map((x, k) =>
+    '<div class="rw"><div class="bar" style="width:0" data-w="' + Math.max(6, Math.round(100 * x.v / max)) + '%"></div>' + rk(k + 3) +
+    (photo ? avatar({ n: x.name, f: x.f }, 'xs') : '') + '<span class="rn">' + esc(x.name) + '</span><b class="rv">' + fmt(x.v) + '</b></div>').join('');
+  return '<div class="panel"><h2>' + title + '</h2><div class="podium">' + pod + '</div>' + rows + '</div>';
+}
+
+function table(b) {
+  const ps = b.players.slice(0, 8).map(p => ({ name: p.name, sub: p.team, f: p.f || '', v: p.score }));
+  const ts = b.teams.slice(0, 8).map(t => ({ name: t.team, sub: t.n + ' peserta', v: t.score }));
+  return '<div class="cols">' + panel('Top Peserta', ps, v => v, true) +
+    panel('Top Tim · Rata-rata', ts, v => v.toFixed(2), false) + '</div>';
+}
+
+function animateBars() {
+  requestAnimationFrame(() => requestAnimationFrame(() =>
+    document.querySelectorAll('.bar').forEach(f => f.style.width = f.dataset.w)));
+}
+
+// Daftar peserta (layar admin): bulatan foto + nama
+function bubbles(list) {
+  const el = $('bub');
+  if (!el) return;
+  const html = list.map(x => '<div class="pp">' + avatar(x) + '<span>' + esc(x.n) + '</span></div>').join('');
+  if (el.dataset.html === html) return;
+  el.dataset.html = html; el.innerHTML = html;
+  const j = $('jml'); if (j) j.textContent = 'Peserta sudah masuk: ' + list.length;
+}
+
+const resetBtn = '<p><button id="rs">Reset game</button></p>';
+function bindReset() {
+  let armed = false;
+  $('rs').onclick = () => {
+    if (!armed) { armed = true; $('rs').textContent = 'Klik lagi untuk hapus peserta game & skor'; return; }
+    const sent = Date.now();
+    run('adminReset', pw).then(s => { count = 0; setState(s, sent); });
+  };
+}
+
+function adminRender() {
+  if (!pw) return adminLogin();
+  const p = phase();
+  if (p.name === 'lobby') {
+    if (show('lobby', '<h1>Erdigma Answer Rush</h1><p>Peserta buka:</p><h3>' + esc(url) + '</h3><div class="big" id="n"></div>' +
+      '<p>peserta masuk</p><button id="start">Mulai game</button><p id="msg"></p><div class="bubs" id="bub"></div>' + resetBtn)) {
+      $('start').onclick = () => {
+        $('start').disabled = true;
+        const sent = Date.now();
+        run('adminStart', pw).then(s => setState(s, sent))
+          .catch(e => { $('msg').textContent = e.message; $('start').disabled = false; });
+      };
+      bindReset();
+    }
+    $('n').textContent = st.count || 0;
+    bubbles(st.players || []);
+  } else if (p.name === 'ready') {
+    show('ready', '<h1>Siap-siap!</h1><div class="big" id="tmr"></div>'); $('tmr').textContent = p.left;
+  } else if (p.name === 'q' || p.name === 'wait') {
+    const q = qs[p.i], reveal = p.name === 'wait';
+    show(p.name + p.i, '<p>Soal ' + (p.i + 1) + ' / ' + st.total + '</p><div class="big" id="tmr"></div><h1>' + esc(q.text) + '</h1>' +
+      (q.image ? '<img src="' + esc(q.image) + '" alt="">' : '') + '<div class="grid">' +
+      [...'ABCD'].map((c, k) => '<div class="opt ' + c + (reveal && c !== q.answer ? ' dim' : '') + '">' + c + '. ' + esc(q.options[k]) + '</div>').join('') + '</div>');
+    $('tmr').textContent = reveal ? 'Waktu habis' : p.left;
+    if (p.fetch) load('b' + p.i, 'adminBoard', [pw, p.i], b => boards[p.i] = b);
+  } else if (p.name === 'board') {
+    if (boards[p.i]) { if (show('board' + p.i, '<h1>Leaderboard Sementara</h1>' + table(boards[p.i]))) animateBars(); }
+    else { show('calc' + p.i, '<h1>Menghitung skor...</h1>'); load('b' + p.i, 'adminBoard', [pw, p.i], b => boards[p.i] = b); }
+  } else {
+    load('final', 'adminFinish', [pw], b => finalBoard = b);
+    if (!finalBoard) return void show('calcEnd', '<h1>Menghitung hasil akhir...</h1>');
+    const win = finalBoard.teams[0];
+    if (show('end', '<h1>Hasil Akhir</h1><h2>Tim yang maju: ' + esc(win ? win.team : '-') + '</h2>' + table(finalBoard) + resetBtn)) { bindReset(); animateBars(); }
+  }
+}
+
+/* ---------- KELUAR ---------- */
+const out = $('out');
+let outTimer = 0;
+function disarm() { clearTimeout(outTimer); outTimer = 0; out.textContent = 'Keluar'; }
+out.onclick = () => {
+  // Klik dua kali agar tidak keluar tanpa sengaja
+  if (!outTimer) { out.textContent = 'Yakin keluar?'; outTimer = setTimeout(disarm, 3000); return; }
+  disarm();
+  if (PAGE === 'admin') { pw = ''; qs = []; }
+  else {
+    if (st && !st.startAt) run('leaveGame', me.id);
+    me = null; answered = {}; store.set(null);
+  }
+  view = '';
+  out.hidden = true;
+  tick();
+};
+
+/* ---------- MENU ADMIN / PESERTA ---------- */
+const menu = $('menu');
+menu.onclick = () => {
+  PAGE = PAGE === 'admin' ? 'player' : 'admin';
+  view = '';
+  tick();
+};
+
+/* ---------- LOOP ---------- */
+function poll() {
+  const admin = PAGE === 'admin';
+  const sent = Date.now();
+  let delay = admin ? 3000 : 5000;
+  if (admin && !pw) return setTimeout(poll, 1000);
+  if (st && st.startAt) delay = 15000;
+  const jobs = [run('getState', (st && st.ph) || '', PAGE === 'admin').then(s => setState(s, sent))];
+  Promise.all(jobs).catch(() => {}).then(() => setTimeout(poll, delay + Math.random() * 1500));
+}
+
+function tick() {
+  out.hidden = PAGE === 'admin' ? !pw : !(me && st && me.gameId === st.gameId);
+  // Menu hanya tampil saat belum masuk (posisinya sama dengan tombol Keluar)
+  menu.hidden = !out.hidden;
+  menu.textContent = PAGE === 'admin' ? 'Peserta' : 'Admin';
+  if (PAGE === 'admin') { if (!pw) { if (view !== 'login') adminLogin(); } else adminRender(); }
+  else if (st) playerRender();
+}
+
+me = store.get();
+Promise.all([run('getTeams'), run('getRoster', device())])
+  .then(r => { teams = r[0]; roster = r[1]; poll(); setInterval(tick, 200); })
+  .catch(e => app.textContent = e.message);
+</script>
+</body>
+</html>
