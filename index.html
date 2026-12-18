@@ -48,11 +48,26 @@
   .rn{flex:1;font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .rv{color:#f5c518;font-size:20px}
   .bub.sm{width:56px;height:56px;font-size:18px}.bub.xs{width:30px;height:30px;font-size:11px}
+  .grid .opt{font-size:20px;overflow-wrap:anywhere}
+  @media(max-width:600px){.grid{grid-template-columns:1fr}}
+  .qt{margin:8px 0}
+  #ctl[hidden]{display:none}
+  #ctl{position:fixed;top:8px;left:8px;display:flex;gap:6px;z-index:5}#ctl button{font-size:14px;padding:8px 12px}
+  .qe{background:#1c2a4d;border-radius:10px;padding:12px;margin:12px 0;text-align:left}
+  .qe textarea{width:100%;font-size:16px;box-sizing:border-box;padding:8px;border-radius:8px;border:0}
+  .qe .qh{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.qe .qh b{flex:1}
+  .qe button,.qe select{font-size:14px;padding:6px 10px;margin:2px;width:auto;max-width:none}
+  .qe input.f-opt,.qe input.f-img{width:70%;max-width:none;margin:3px;font-size:16px;padding:8px}
+  .qe input[type=radio]{width:auto;margin:6px}
+  .qe .prev{max-height:120px;display:block;margin:6px 0}
+  .qe label.up{background:#fca311;color:#000;font-weight:bold;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:14px;display:inline-block}
+  .ok{color:#7ee787}.err{color:#ff8b8b}
 </style>
 </head>
 <body>
 <button id="out" hidden>Keluar</button>
 <button id="menu" hidden></button>
+<div id="ctl" hidden><button id="stp">Stop</button><button id="rst">Reset</button></div>
 <main id="app">Memuat...</main>
 <script>
 // Alamat web app Apps Script (ganti di sini bila deployment baru dibuat)
@@ -63,11 +78,10 @@ let st = null, offset = 0, view = '', me = null, teams = [], pw = '', qs = [], u
 let answered = {}, boards = {}, finalBoard = null, loading = {};
 
 // Gagal jaringan / server sibuk diulang otomatis (maks. 3 kali); kesalahan aplikasi tidak diulang
-const run = async (fn, ...args) => {
+const retry = async f => {
   for (let k = 0; ; k++) {
     try {
-      const r = await fetch(API + '?fn=' + fn + '&args=' + encodeURIComponent(JSON.stringify(args)) + '&_=' + Date.now())
-        .then(res => res.json());
+      const r = await f();
       if (r.error) { const e = new Error(r.error); e.app = true; throw e; }
       return r.data;
     } catch (e) {
@@ -76,6 +90,10 @@ const run = async (fn, ...args) => {
     }
   }
 };
+const run = (fn, ...args) => retry(() =>
+  fetch(API + '?fn=' + fn + '&args=' + encodeURIComponent(JSON.stringify(args)) + '&_=' + Date.now()).then(r => r.json()));
+const post = (fn, ...args) => retry(() =>
+  fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) }).then(r => r.json()));
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const $ = id => document.getElementById(id);
 const store = {
@@ -83,7 +101,38 @@ const store = {
   set(v) { try { localStorage.setItem('rush', JSON.stringify(v)); } catch (e) {} }
 };
 
-let roster = [], pick = null;
+let roster = [], pick = null, qc = {}, rv = {}, mine = {}, pending = {}, editing = false, ed = [];
+
+// --- soal & hasil di HP peserta ---
+const yn = q => q.options.length === 2 && q.options[0].t === 'Ya' && q.options[1].t === 'Tidak';
+const optClass = (q, k) => yn(q) ? (k === 'A' ? 'D' : 'A') : k; // Ya = hijau, Tidak = merah
+const qbody = q => '<h2 class="qt">' + esc(q.text) + '</h2>' + (q.image ? '<img src="' + esc(q.image) + '" alt="">' : '');
+function resultHtml(i, q, r, board) {
+  if (!r) return '<h2>Waktu habis</h2><p>Mengecek jawaban...</p>';
+  const m = mine[i], o = q && q.options.filter(x => x.k === r.answer)[0];
+  return '<h2>' + (!m ? 'Kamu tidak menjawab' : m === r.answer ? '✓ Benar!' : '✗ Salah') + '</h2>' +
+    '<p>Jawaban benar: <b>' + esc(o ? o.k + '. ' + o.t : r.answer) + '</b></p>' + (board ? '<p>Lihat leaderboard di layar</p>' : '');
+}
+// Soal diminta ±2,5 dtk sebelum mulai (waktu acak agar tidak serentak); kunci jawaban setelah waktu habis
+function need(key, fn, i, store, spread) {
+  const k = key + i;
+  if (store[i] || (pending[k] || 0) > Date.now()) return;
+  pending[k] = Infinity;
+  setTimeout(() => run(fn, i).then(r => { store[i] = r; }).catch(() => {}).then(() => { pending[k] = Date.now() + 1000; }),
+    spread ? Math.random() * 1000 : 0);
+}
+function fetchNeeds() {
+  if (!me || !st || !st.startAt || st.stopped || me.gameId !== st.gameId) return;
+  const T = st.t, c = T.Q + T.WAIT + T.BOARD, t = Date.now() + offset - st.startAt;
+  if (t < 0) { if (-t <= 2500) need('q', 'getQuestion', 0, qc, true); return; }
+  const i = Math.floor(t / c), r = t - i * c;
+  if (i >= st.total) return;
+  if (r < T.Q) need('q', 'getQuestion', i, qc, false);
+  else {
+    need('r', 'getReveal', i, rv, true);
+    if (r >= c - 2500 && i + 1 < st.total) need('q', 'getQuestion', i + 1, qc, true);
+  }
+}
 
 // Bulatan foto; bila foto gagal dimuat, inisial nama yang terlihat
 function avatar(x, cls) {
@@ -117,7 +166,11 @@ function regView() {
   $('go').onclick = () => {
     $('go').disabled = true;
     run('register', pick.n, $('tm').value, device())
-      .then(r => { me = r; store.set(r); view = ''; })
+      .then(r => {
+        me = r; store.set(r); view = '';
+        const t = Date.now();
+        run('getState', '', false).then(s => setState(s, t)).catch(() => {});
+      })
       .catch(e => {
         $('msg').textContent = e.message; $('go').disabled = false;
         run('getRoster', device()).then(r => roster = r);
@@ -144,13 +197,14 @@ function show(key, html) {
 }
 
 function setState(s, sentAt) {
-  if (st && st.gameId !== s.gameId) { answered = {}; boards = {}; finalBoard = null; loading = {}; view = ''; }
+  if (st && st.gameId !== s.gameId) { answered = {}; boards = {}; finalBoard = null; loading = {}; qc = {}; rv = {}; mine = {}; pending = {}; view = ''; }
   offset = s.now - (sentAt + Date.now()) / 2;
   if (s.players === undefined && !s.startAt && st && st.gameId === s.gameId) s.players = st.players;
   st = s;
 }
 
 function phase() {
+  if (st.stopped) return { name: 'stopped' };
   if (!st.startAt) return { name: 'lobby' };
   const t = Date.now() + offset - st.startAt, T = st.t;
   if (t < 0) return { name: 'ready', left: Math.ceil(-t / 1000) };
@@ -174,16 +228,21 @@ function playerRender() {
   }
   else if (p.name === 'ready') { show('ready', head + '<h2>Siap-siap!</h2><div class="big" id="tmr"></div>'); $('tmr').textContent = p.left; }
   else if (p.name === 'q') {
-    const i = p.i;
-    if (show('q' + i, head + '<h3>Soal ' + (i + 1) + '</h3><div class="big" id="tmr"></div><div class="grid">' +
-      [...'ABCD'].map(c => '<button class="opt ' + c + '" data-c="' + c + '">' + c + '</button>').join('') +
+    const i = p.i, q = qc[i];
+    const top = head + '<h3>Soal ' + (i + 1) + '</h3><div class="big" id="tmr"></div>';
+    if (!q) show('ql' + i, top + '<p>Memuat soal...</p>');
+    else if (show('q' + i, top + qbody(q) + '<div class="grid">' +
+      q.options.map(o => '<button class="opt ' + optClass(q, o.k) + '" data-c="' + o.k + '">' + esc(o.k + '. ' + o.t) + '</button>').join('') +
       '</div><p id="msg"></p>')) {
       app.querySelectorAll('.opt').forEach(b => b.onclick = () => answer(i, b.dataset.c));
       if (answered[i]) lockButtons(answered[i]);
     }
     $('tmr').textContent = p.left;
-  } else if (p.name === 'end') show('end', head + '<h2>Game selesai. Lihat hasil di layar!</h2>');
-  else show('look' + p.i, head + '<h2>Waktu habis. Lihat layar!</h2><p>' + esc(answered[p.i] || 'Kamu tidak menjawab.') + '</p>');
+  } else if (p.name === 'wait' || p.name === 'board') {
+    const i = p.i, r = rv[i];
+    show(p.name[0] + i + (r ? 'r' : ''), head + resultHtml(i, qc[i], r, p.name === 'board'));
+  } else if (p.name === 'stopped') show('stopped', head + '<h2>Game dihentikan oleh admin.</h2>');
+  else show('end', head + '<h2>Game selesai. Lihat hasil di layar!</h2>');
 }
 
 function lockButtons(text) {
@@ -192,10 +251,12 @@ function lockButtons(text) {
 }
 
 function answer(i, choice) {
+  mine[i] = choice;
   answered[i] = 'Mengirim jawaban ' + choice + '...';
   lockButtons(answered[i]);
   run('submitAnswer', me.id, i, choice).then(m => {
     answered[i] = m;
+    if (!/^(Jawaban|Kamu sudah)/.test(m)) delete mine[i];
     if (view === 'q' + i) $('msg').textContent = m;
     else if (view === 'look' + i) view = '';
   }).catch(() => {
@@ -272,18 +333,21 @@ function bindReset() {
 
 function adminRender() {
   if (!pw) return adminLogin();
+  if (editing) return;
   const p = phase();
   if (p.name === 'lobby') {
     if (show('lobby', '<h1>Erdigma Answer Rush</h1><p>Peserta buka:</p><h3>' + esc(url) + '</h3><div class="big" id="n"></div>' +
-      '<p>peserta masuk</p><button id="start">Mulai game</button><p id="msg"></p><div class="bubs" id="bub"></div>' + resetBtn)) {
+      '<p>peserta masuk</p><p id="qn"></p><button id="start">Mulai game</button> <button id="kq">Kelola Pertanyaan</button><p id="msg"></p><div class="bubs" id="bub"></div>' + resetBtn)) {
       $('start').onclick = () => {
         $('start').disabled = true;
         const sent = Date.now();
         run('adminStart', pw).then(s => setState(s, sent))
           .catch(e => { $('msg').textContent = e.message; $('start').disabled = false; });
       };
+      $('kq').onclick = () => { ed = qs.map(toEd); renderEditor(); };
       bindReset();
     }
+    $('qn').textContent = qs.length + ' pertanyaan';
     $('n').textContent = st.count || 0;
     bubbles(st.players || []);
   } else if (p.name === 'ready') {
@@ -292,7 +356,7 @@ function adminRender() {
     const q = qs[p.i], reveal = p.name === 'wait';
     show(p.name + p.i, '<p>Soal ' + (p.i + 1) + ' / ' + st.total + '</p><div class="big" id="tmr"></div><h1>' + esc(q.text) + '</h1>' +
       (q.image ? '<img src="' + esc(q.image) + '" alt="">' : '') + '<div class="grid">' +
-      [...'ABCD'].map((c, k) => '<div class="opt ' + c + (reveal && c !== q.answer ? ' dim' : '') + '">' + c + '. ' + esc(q.options[k]) + '</div>').join('') + '</div>');
+      [...'ABCD'].map((c, k) => !q.options[k] ? '' : '<div class="opt ' + (q.options[0] === 'Ya' && q.options[1] === 'Tidak' && !q.options[2] ? (c === 'A' ? 'D' : 'A') : c) + (reveal && c !== q.answer ? ' dim' : '') + '">' + c + '. ' + esc(q.options[k]) + '</div>').join('') + '</div>');
     $('tmr').textContent = reveal ? 'Waktu habis' : p.left;
     if (p.fetch) load('b' + p.i, 'adminBoard', [pw, p.i], b => boards[p.i] = b);
   } else if (p.name === 'board') {
@@ -314,7 +378,7 @@ out.onclick = () => {
   // Klik dua kali agar tidak keluar tanpa sengaja
   if (!outTimer) { out.textContent = 'Yakin keluar?'; outTimer = setTimeout(disarm, 3000); return; }
   disarm();
-  if (PAGE === 'admin') { pw = ''; qs = []; }
+  if (PAGE === 'admin') { pw = ''; qs = []; editing = false; }
   else {
     if (st && !st.startAt) run('leaveGame', me.id);
     me = null; answered = {}; store.set(null);
@@ -338,18 +402,154 @@ function poll() {
   const sent = Date.now();
   let delay = admin ? 3000 : 5000;
   if (admin && !pw) return setTimeout(poll, 1000);
-  if (st && st.startAt) delay = 15000;
+  if (st && st.startAt) delay = 8000;
   const jobs = [run('getState', (st && st.ph) || '', PAGE === 'admin').then(s => setState(s, sent))];
   Promise.all(jobs).catch(() => {}).then(() => setTimeout(poll, delay + Math.random() * 1500));
 }
 
+function confirmBtn(btn, label, action) {
+  btn.onclick = () => {
+    if (btn.dataset.a) { delete btn.dataset.a; btn.textContent = label; action(); return; }
+    btn.dataset.a = 1; btn.textContent = 'Yakin ' + label + '?';
+    setTimeout(() => { delete btn.dataset.a; btn.textContent = label; }, 3000);
+  };
+}
+const adminCall = fn => () => { const sent = Date.now(); run(fn, pw).then(s => { setState(s, sent); view = ''; }); };
+confirmBtn($('stp'), 'Stop', adminCall('adminStop'));
+confirmBtn($('rst'), 'Reset', adminCall('adminReset'));
+
+/* ---------- EDITOR PERTANYAAN (admin) ---------- */
+const imgUrl = raw => {
+  const m = String(raw || '').match(/(?:\/d\/|id=)([\w-]{20,})/);
+  return m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w600' : raw;
+};
+const toEd = q => {
+  const y = q.options[0] === 'Ya' && q.options[1] === 'Tidak' && !q.options[2] && !q.options[3];
+  return { type: y ? 'yn' : 'mc', text: q.text, image: q.raw || '', options: y ? ['Ya', 'Tidak', '', ''] : q.options.concat(['', '', '', '']).slice(0, 4), answer: q.answer || 'A' };
+};
+const blankQ = () => ({ type: 'mc', text: '', image: '', options: ['', '', '', ''], answer: 'A' });
+
+function editCard(q, i) {
+  const opts = q.type === 'yn'
+    ? [['A', 'Ya'], ['B', 'Tidak']].map(o => '<div><label><input type="radio" name="a' + i + '" value="' + o[0] + '"' + (q.answer === o[0] ? ' checked' : '') + '> ' + o[1] + '</label></div>').join('')
+    : q.options.map((o, k) => '<div><label><input type="radio" name="a' + i + '" value="' + 'ABCD'[k] + '"' + (q.answer === 'ABCD'[k] ? ' checked' : '') + '> ' + 'ABCD'[k] +
+      '</label> <input class="f-opt" data-k="' + k + '" value="' + esc(o) + '" placeholder="Pilihan ' + 'ABCD'[k] + (k > 1 ? ' (boleh kosong)' : '') + '"></div>').join('');
+  return '<div class="qe" data-i="' + i + '"><div class="qh"><b>Pertanyaan ' + (i + 1) + '</b>' +
+    '<select class="f-type"><option value="mc"' + (q.type === 'mc' ? ' selected' : '') + '>Pilihan ganda</option><option value="yn"' + (q.type === 'yn' ? ' selected' : '') + '>Ya / Tidak</option></select>' +
+    '<button data-act="up">↑</button><button data-act="down">↓</button><button data-act="del">Hapus</button></div>' +
+    '<textarea class="f-text" rows="2" placeholder="Tulis pertanyaan">' + esc(q.text) + '</textarea>' +
+    '<div><input class="f-img" value="' + esc(q.image) + '" placeholder="Link gambar (opsional, boleh link Drive)"> ' +
+    '<label class="up">Unggah gambar<input class="f-file" type="file" accept="image/*" hidden></label>' +
+    (q.image ? '<button data-act="noimg">Hapus gambar</button>' : '') + '</div>' +
+    (q.image ? '<img class="prev" src="' + esc(imgUrl(q.image)) + '" alt="">' : '') +
+    '<p>Jawaban benar:</p>' + opts + '</div>';
+}
+
+function collect() {
+  document.querySelectorAll('.qe').forEach(box => {
+    const q = ed[+box.dataset.i];
+    q.text = box.querySelector('.f-text').value;
+    q.image = box.querySelector('.f-img').value.trim();
+    box.querySelectorAll('.f-opt').forEach(x => q.options[+x.dataset.k] = x.value);
+    const a = box.querySelector('input[type=radio]:checked');
+    if (a) q.answer = a.value;
+  });
+}
+
+function renderEditor(msg, cls) {
+  editing = true; view = 'edit';
+  app.innerHTML = '<h1>Kelola Pertanyaan</h1><p id="emsg" class="' + (cls || '') + '">' + esc(msg || '') + '</p>' + ed.map(editCard).join('') +
+    '<p><button id="add">+ Tambah pertanyaan</button></p><p><button id="save">Simpan semua</button> <button id="back">Kembali</button></p>';
+  window.scrollTo(0, 0);
+}
+const setMsg = (t, cls) => { const m = $('emsg'); if (m) { m.textContent = t; m.className = cls || ''; } };
+
+function resizeImage(file) {
+  return new Promise((ok, no) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, 1200 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      ok(c.toDataURL('image/jpeg', 0.82).split(',')[1]);
+    };
+    img.onerror = () => no(new Error('Gambar tidak bisa dibaca.'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function saveEditor() {
+  collect();
+  const list = [];
+  for (let i = 0; i < ed.length; i++) {
+    const q = ed[i], n = 'Pertanyaan ' + (i + 1) + ': ';
+    if (!q.text.trim()) return setMsg(n + 'teks pertanyaan masih kosong.', 'err');
+    let opts, ans;
+    if (q.type === 'yn') { opts = ['Ya', 'Tidak']; ans = q.answer === 'B' ? 'B' : 'A'; }
+    else {
+      const idx = [0, 1, 2, 3].filter(k => q.options[k].trim());
+      if (idx.length < 2) return setMsg(n + 'isi minimal 2 pilihan jawaban.', 'err');
+      opts = idx.map(k => q.options[k].trim());
+      const pos = idx.indexOf('ABCD'.indexOf(q.answer));
+      if (pos < 0) return setMsg(n + 'pilih jawaban yang benar (pada pilihan yang terisi).', 'err');
+      ans = 'ABCD'[pos];
+    }
+    list.push({ text: q.text.trim(), image: q.image, options: opts, answer: ans });
+  }
+  setMsg('Menyimpan...');
+  post('adminSaveQuestions', pw, list)
+    .then(r => { qs = r; ed = qs.map(toEd); renderEditor('Tersimpan: ' + qs.length + ' pertanyaan.', 'ok'); })
+    .catch(e => setMsg(e.message, 'err'));
+}
+
+app.onclick = e => {
+  if (!editing) return;
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 'save') return saveEditor();
+  if (b.id === 'back') { editing = false; view = ''; return; }
+  collect();
+  if (b.id === 'add') ed.push(blankQ());
+  else {
+    const i = +b.closest('.qe').dataset.i, act = b.dataset.act;
+    if (act === 'del') ed.splice(i, 1);
+    else if (act === 'noimg') ed[i].image = '';
+    else if (act === 'up' && i > 0) [ed[i - 1], ed[i]] = [ed[i], ed[i - 1]];
+    else if (act === 'down' && i < ed.length - 1) [ed[i + 1], ed[i]] = [ed[i], ed[i + 1]];
+    else return;
+  }
+  renderEditor();
+};
+
+app.onchange = e => {
+  if (!editing) return;
+  const box = e.target.closest('.qe');
+  if (!box) return;
+  collect();
+  const q = ed[+box.dataset.i];
+  if (e.target.classList.contains('f-type')) {
+    q.type = e.target.value;
+    q.options = q.type === 'yn' ? ['Ya', 'Tidak', '', ''] : ['', '', '', ''];
+    q.answer = 'A';
+    renderEditor();
+  } else if (e.target.classList.contains('f-file') && e.target.files[0]) {
+    const f = e.target.files[0];
+    setMsg('Mengunggah gambar...');
+    resizeImage(f).then(b64 => post('adminUploadImage', pw, 'image/jpeg', b64, f.name))
+      .then(url => { q.image = url; renderEditor('Gambar terunggah.', 'ok'); })
+      .catch(err => setMsg(err.message, 'err'));
+  } else if (e.target.classList.contains('f-img')) renderEditor();
+};
+
 function tick() {
+  const showCtl = PAGE === 'admin' && pw && st && st.startAt && !st.stopped && ['ready', 'q', 'wait', 'board'].indexOf(phase().name) >= 0;
+  $('ctl').hidden = !showCtl;
   out.hidden = PAGE === 'admin' ? !pw : !(me && st && me.gameId === st.gameId);
   // Menu hanya tampil saat belum masuk (posisinya sama dengan tombol Keluar)
   menu.hidden = !out.hidden;
   menu.textContent = PAGE === 'admin' ? 'Peserta' : 'Admin';
   if (PAGE === 'admin') { if (!pw) { if (view !== 'login') adminLogin(); } else adminRender(); }
-  else if (st) playerRender();
+  else if (st) { playerRender(); fetchNeeds(); }
 }
 
 me = store.get();
